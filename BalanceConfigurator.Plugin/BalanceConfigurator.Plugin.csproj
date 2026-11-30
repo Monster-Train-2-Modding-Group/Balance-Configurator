@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <RootNamespace>BalanceConfigurator.Plugin</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>4.0.0</Version>
+    <Version>4.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,9 +19,15 @@
     <PackageReference Include="TrainworksReloaded.Base" Version="0.8.*" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Update="json/*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
+
+  <Target Name="CopyDebugOutputs" AfterTargets="Build" Condition="'$(Configuration)' == 'Debug'">
+    <ItemGroup>
+      <DebugOutputFiles Include="$(TargetDir)**\*.*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(DebugOutputFiles)"
+      DestinationFolder="C:\Program Files (x86)\Steam\steamapps\common\Monster Train 2\BepInEx\plugins\Balance-Configurator\%(RecursiveDir)"
+      SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

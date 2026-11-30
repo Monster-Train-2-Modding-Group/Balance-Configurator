@@ -1,4 +1,5 @@
-﻿using BepInEx;
+﻿using BalanceConfigurator.Plugin;
+using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -6,6 +7,8 @@ using I2.Loc;
 using Malee;
 using ShinyShoe;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using TMPro;
 using TrainworksReloaded.Base;
@@ -80,6 +83,7 @@ namespace BalanceConfigurator.Plugin
         ConfigEntry<int>? equipmentMaxUpgradeSlots;
         ConfigEntry<int>? numSpawnPointsPerFloor;
         ConfigEntry<int>? characterCapacityPerFloor;
+        ConfigEntry<int>? maximumFloorCapacity;
         ConfigEntry<int>? maxMutatorCount;
         ConfigEntry<int>? championUpgradesShown;
         ConfigEntry<float>? mainClanXpFactor;
@@ -203,6 +207,10 @@ namespace BalanceConfigurator.Plugin
         ConfigEntry<ConfigSortOption>? deckSortDefaultOption;
         ConfigEntry<bool>? persistentDeckSort;
         ConfigEntry<bool>? defaultDeployableSort;
+        ConfigEntry<bool>? dualismAffectsAllStatusEffects;
+        ConfigEntry<bool>? mt1StrikeTrigger;
+        ConfigEntry<int>? maximumStatusEffectStacks;
+        ConfigEntry<int>? maximumHpLimit;
 
         // UI Options
         ConfigEntry<bool>? allowLoreForRelics;
@@ -376,6 +384,13 @@ namespace BalanceConfigurator.Plugin
                     English = "Initial amount of capacity per floor.",
                     Chinese = "修改每层的初始容量值。"
                 }.ToString());
+            maximumFloorCapacity = Config.Bind<int>("Floor Balance", "Maximum Capacity", 30,
+                new ConfigDescriptionBuilder
+                {
+                    English = "Maximum capacity per floor (42 is the maximum possible with 7 units at maximum 6 capacity).",
+                    Chinese = ""
+                }.ToString());
+            RoomStateMaximumCapacityPatch.MaximumCapacity = maximumFloorCapacity.Value;
 
             // Mutators
             maxMutatorCount = Config.Bind<int>("Mutators", "Max Mutator Count", 3,
@@ -705,6 +720,39 @@ namespace BalanceConfigurator.Plugin
                 }.ToString());
             DeckScreenHandleDeployableSort.DefaultIsDeployableSort = defaultDeployableSort.Value;
 
+            dualismAffectsAllStatusEffects = Config.Bind<bool>("Characters", "Dualism Affects All Status Effects", false,
+              new ConfigDescriptionBuilder
+              {
+                  English = "Dualism affects all status effects (Enabling this gives the behavior of dualism in the MT2 demo).",
+                  Chinese = ""
+              }.ToString());
+            DualismAffectsAllStatusEffectsPatch.Enable = dualismAffectsAllStatusEffects.Value;
+
+            mt1StrikeTrigger = Config.Bind<bool>("Characters", "Strike Triggers behaves like MT1", false,
+              new ConfigDescriptionBuilder
+              {
+                  English = "Returns MT1s Strike trigger (Strike will trigger off non-status effect damage. i.e. Shadow Eaters Gorge trigger damage would trigger Strike).",
+                  Chinese = ""
+              }.ToString());
+            MT1StrikeTriggerPatch.Enable = mt1StrikeTrigger.Value;
+
+            maximumStatusEffectStacks = Config.Bind<int>("Characters", "Maximum Status Effect Stack Limit", 9999,
+              new ConfigDescriptionBuilder
+              {
+                  English = "Maximum number of status effect stacks.",
+                  Chinese = ""
+              }.ToString());
+            StatusEffectStackLimitPatch.MaximumStacks = maximumStatusEffectStacks.Value;
+
+            maximumHpLimit = Config.Bind<int>("Characters", "Maximum HP", 99999,
+              new ConfigDescriptionBuilder
+              {
+                  English = "Maximum HP Limit for a character.",
+                  Chinese = ""
+              }.ToString());
+            CharacterMaximumHpLimitPatch.MaximumHpLimit = maximumHpLimit.Value;
+
+
             // Story ticket counts
             ConfigDescription genericDescription = new ConfigDescription(new ConfigDescriptionBuilder
                 {
@@ -949,6 +997,23 @@ namespace BalanceConfigurator.Plugin
                     English = "DO NOT EDIT.",
                     Chinese = "请勿编辑。"
                 }.ToString());
+
+            DoConfigUpgrade(cfgVersion);
+        }
+
+        private void DoConfigUpgrade(ConfigEntry<int> cfgVersion)
+        {
+            var value = cfgVersion.Value;
+            /* TESTING
+            if (value == 100)
+            {
+                value = 101;
+                Plugin.Logger.LogInfo("Updating Monolith Devotion Thresholds from default 3 -> 3");
+                if (monolithDevotionThresholdIncreasePerLevel!.Value == 3) monolithDevotionThresholdIncreasePerLevel.Value = 3;
+                if (monolithDevotionFirstThreshold!.Value == 3) monolithDevotionFirstThreshold.Value = 3;
+            }*/
+
+            cfgVersion.Value = value;
         }
 
         private void ReconfigureBalance(AllGameData allGameData)
@@ -1729,5 +1794,122 @@ namespace BalanceConfigurator.Plugin
 
             setParams.filterFunc = ((CardState cardState) => false);
         }
+    }
+
+    [HarmonyPatch(typeof(StatusEffectDualityState), nameof(StatusEffectDualityState.IsStatusEffectedByDuality))]
+    class DualismAffectsAllStatusEffectsPatch
+    {
+        public static bool Enable = false;
+        public static void Postfix(ref bool __result, string statusId)
+        {
+            if (!Enable) return;
+            if (__result) return;
+
+            var statusEffectManager = AllGameManagers.Instance.OrNull()?.GetStatusEffectManager();
+            if (statusEffectManager == null)
+            {
+                return;
+            }
+            StatusEffectData? statusEffectDataById = statusEffectManager.GetStatusEffectDataById(statusId);
+            if (statusEffectDataById == null)
+            {
+                return;
+            }
+            // Prevent surprises. i.e. Iron Tongue attack going to 60. Shackles of Spite doing 3x damage.
+            if (statusEffectDataById.IsHidden())
+                return;
+
+            __result = true;
+        }
+    }
+
+    [HarmonyPatch(typeof(Damage), nameof(Damage.CheckTypeCompatibleWithOnAttackingTrigger))]
+    class MT1StrikeTriggerPatch
+    {
+        public static bool Enable = false;
+        public static void Postfix(ref bool __result, Damage.Type damageType)
+        {
+            if (!Enable) return;
+            if (damageType == Damage.Type.Default)
+                __result = true;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(CharacterState.StatusEffectStack), nameof(CharacterState.StatusEffectStack.Count), MethodType.Setter)]
+public static class StatusEffectStackLimitPatch
+{
+    public static int MaximumStacks = 9999;
+
+    static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var matcher = new CodeMatcher(instructions);
+        matcher.MatchForward(false, new CodeMatch(OpCodes.Ldc_I4, 9999));
+        if (matcher.IsValid)
+        {
+            matcher.SetAndAdvance(OpCodes.Call, AccessTools.Method(typeof(StatusEffectStackLimitPatch), nameof(GetMaximumStacks)));
+        }
+        return matcher.InstructionEnumeration();
+    }
+
+    private static int GetMaximumStacks()
+    {
+        return MaximumStacks;
+    }
+}
+
+[HarmonyPatch(typeof(RoomState), nameof(RoomState.CanAdjustCapacity))]
+public static class RoomStateMaximumCapacityPatch
+{
+    public static int MaximumCapacity = 30;
+    static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var matcher = new CodeMatcher(instructions);
+
+        matcher.MatchForward(false, new CodeMatch(OpCodes.Ldc_I4_S, (sbyte)30));
+
+        matcher.Repeat(m =>
+        {
+            m.SetAndAdvance(OpCodes.Call, AccessTools.Method(typeof(RoomStateMaximumCapacityPatch), nameof(GetMaxCapacity)));
+        });
+
+        return matcher.InstructionEnumeration();
+    }
+
+    private static int GetMaxCapacity()
+    {
+        return MaximumCapacity;
+    }
+}
+
+[HarmonyPatch]
+public static class CharacterMaximumHpLimitPatch
+{
+    internal static int MaximumHpLimit = 99999;
+    static IEnumerable<MethodBase> TargetMethods()
+    {
+        Type innerType = AccessTools.Inner(typeof(CharacterState), "StateInformation");
+
+        yield return AccessTools.PropertySetter(innerType, "Hp");
+        yield return AccessTools.PropertySetter(innerType, "MaxHp");
+    }
+
+    static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var matcher = new CodeMatcher(instructions);
+
+        matcher.MatchForward(false, new CodeMatch(OpCodes.Ldc_I4, 99999));
+
+        matcher.Repeat(m =>
+        {
+            m.SetAndAdvance(OpCodes.Call, AccessTools.Method(typeof(CharacterMaximumHpLimitPatch), nameof(GetMaximumHpLimit)));
+        });
+
+        return matcher.InstructionEnumeration();
+    }
+
+    private static int GetMaximumHpLimit()
+    {
+        return MaximumHpLimit;
     }
 }

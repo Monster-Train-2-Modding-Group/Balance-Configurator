@@ -1,3 +1,10 @@
+## v4.1.0
+- Added option for Dualism to affect all status effects
+- Added option for Strike triggers to work as it did in MT1 (i.e. Working off triggers that do damage).
+- Added option for maximum floor capacity (default 30) (Don't set this too high or other floor indicators i.e. charged echoes will overflow off screen)
+- Added option for maximum hp limit (default 99999)
+- Added option for maximum stackable status effect limit (default 9999)
+
 ## v4.0.0
 - Added options for Punished Monolith configuration. 
 
